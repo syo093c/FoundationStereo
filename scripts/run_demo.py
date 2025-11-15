@@ -40,6 +40,10 @@ if __name__=="__main__":
   torch.autograd.set_grad_enabled(False)
   os.makedirs(args.out_dir, exist_ok=True)
 
+  # Detect device (CUDA or CPU)
+  device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+  logging.info(f"Using device: {device}")
+
   ckpt_dir = args.ckpt_dir
   cfg = OmegaConf.load(f'{os.path.dirname(ckpt_dir)}/cfg.yaml')
   if 'vit_size' not in cfg:
@@ -52,11 +56,11 @@ if __name__=="__main__":
 
   model = FoundationStereo(args)
 
-  ckpt = torch.load(ckpt_dir)
+  ckpt = torch.load(ckpt_dir, map_location=device)
   logging.info(f"ckpt global_step:{ckpt['global_step']}, epoch:{ckpt['epoch']}")
   model.load_state_dict(ckpt['model'])
 
-  model.cuda()
+  model.to(device)
   model.eval()
 
   code_dir = os.path.dirname(os.path.realpath(__file__))
@@ -70,12 +74,19 @@ if __name__=="__main__":
   img0_ori = img0.copy()
   logging.info(f"img0: {img0.shape}")
 
-  img0 = torch.as_tensor(img0).cuda().float()[None].permute(0,3,1,2)
-  img1 = torch.as_tensor(img1).cuda().float()[None].permute(0,3,1,2)
+  img0 = torch.as_tensor(img0).to(device).float()[None].permute(0,3,1,2)
+  img1 = torch.as_tensor(img1).to(device).float()[None].permute(0,3,1,2)
   padder = InputPadder(img0.shape, divis_by=32, force_square=False)
   img0, img1 = padder.pad(img0, img1)
 
-  with torch.cuda.amp.autocast(True):
+  # Use autocast only if CUDA is available
+  if torch.cuda.is_available():
+    with torch.cuda.amp.autocast(True):
+      if not args.hiera:
+        disp = model.forward(img0, img1, iters=args.valid_iters, test_mode=True)
+      else:
+        disp = model.run_hierachical(img0, img1, iters=args.valid_iters, test_mode=True, small_ratio=0.5)
+  else:
     if not args.hiera:
       disp = model.forward(img0, img1, iters=args.valid_iters, test_mode=True)
     else:
